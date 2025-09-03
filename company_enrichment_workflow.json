@@ -1,0 +1,790 @@
+{
+  "name": "Company Enrichment Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "secondsInterval": 3600
+            }
+          ]
+        }
+      },
+      "id": "8b5a31aa-ed90-4b35-9a1c-3c0dc5a86c0a",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        300
+      ],
+      "notes": "Triggers workflow every hour to process incomplete company records"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{$env.NOCODB_BASE_URL}}/api/v1/db/data/v1/{{$env.NOCODB_BASE_ID}}/{{$env.NOCODB_TABLE_ID}}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "nocoDbApi",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "fields",
+              "value": "Id,Company,City,State,Phone,Address_1,Website"
+            },
+            {
+              "name": "where",
+              "value": "(Phone,is,null)~or(Address_1,is,null)~or(Website,is,null)"
+            },
+            {
+              "name": "limit",
+              "value": "={{$env.BATCH_SIZE || 10}}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "c2f8a3bb-f234-4d67-9e8c-1a5b7e6d4f90",
+      "name": "Fetch Incomplete Records",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        460,
+        300
+      ],
+      "notes": "Retrieves company records missing phone, address, or website data from NocoDB"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "c1a2b3d4-e5f6-7890-1234-567890abcdef",
+              "leftValue": "={{$json.list.length}}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "d3e4f5a6-b7c8-9012-3456-789012345678",
+      "name": "Check If Records Exist",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        680,
+        300
+      ],
+      "notes": "Checks if any incomplete records were found to process"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f6a7b8c9-d0e1-2345-6789-012345678901",
+              "name": "companies",
+              "value": "={{$json.list}}",
+              "type": "array"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e4f5a6b7-c8d9-0123-4567-890123456789",
+      "name": "Set Company Data",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.3,
+      "position": [
+        900,
+        300
+      ],
+      "notes": "Prepares company data array for processing"
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "f5a6b7c8-d9e0-1234-5678-901234567890",
+      "name": "Split Into Batches",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1120,
+        300
+      ],
+      "notes": "Processes one company record at a time to avoid rate limiting"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1b2c3d4-e5f6-7890-1234-567890123456",
+              "name": "searchQuery",
+              "value": "=\"{{ $json.Company }}\" {{ $json.City }} {{ $json.State }} contact phone address website",
+              "type": "string"
+            },
+            {
+              "id": "b2c3d4e5-f6a7-8901-2345-678901234567",
+              "name": "companyId",
+              "value": "={{$json.Id}}",
+              "type": "string"
+            },
+            {
+              "id": "c3d4e5f6-a7b8-9012-3456-789012345678",
+              "name": "companyName",
+              "value": "={{$json.Company}}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a6b7c8d9-e0f1-2345-6789-012345678901",
+      "name": "Build Search Query",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.3,
+      "position": [
+        1340,
+        300
+      ],
+      "notes": "Constructs search query string for SearXNG with company details"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{$env.SEARXNG_BASE_URL}}/search",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{$json.searchQuery}}"
+            },
+            {
+              "name": "format",
+              "value": "json"
+            },
+            {
+              "name": "engines",
+              "value": "google,bing,duckduckgo"
+            },
+            {
+              "name": "safesearch",
+              "value": "0"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000,
+          "retry": {
+            "enabled": true,
+            "maxTries": 3,
+            "waitBetween": 2000
+          }
+        }
+      },
+      "id": "b7c8d9e0-f1a2-3456-7890-123456789012",
+      "name": "Search SearXNG",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        1560,
+        300
+      ],
+      "notes": "Searches for company information using SearXNG aggregated search"
+    },
+    {
+      "parameters": {
+        "amount": "={{$env.SEARCH_DELAY || 2000}}",
+        "unit": "milliseconds"
+      },
+      "id": "c8d9e0f1-a2b3-4567-8901-234567890123",
+      "name": "Rate Limit Delay",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1780,
+        300
+      ],
+      "notes": "Adds delay between search requests to avoid rate limiting"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract and clean search results for LLM processing\nconst searchResults = $input.first().json.results || [];\nconst companyName = $('Build Search Query').first().json.companyName;\n\n// Limit to top 10 results and extract relevant information\nconst cleanedResults = searchResults.slice(0, 10).map(result => ({\n  title: result.title || '',\n  content: result.content || '',\n  url: result.url || ''\n}));\n\n// Format for LLM prompt\nconst searchText = cleanedResults.map(result => \n  `Title: ${result.title}\\nContent: ${result.content}\\nURL: ${result.url}`\n).join('\\n\\n');\n\nreturn {\n  searchResults: cleanedResults,\n  searchText: searchText,\n  companyName: companyName,\n  companyId: $('Build Search Query').first().json.companyId\n};"
+      },
+      "id": "d9e0f1a2-b3c4-5678-9012-345678901234",
+      "name": "Process Search Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2000,
+        300
+      ],
+      "notes": "Processes and formats search results for LLM consumption"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.LLM_API_URL}}/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "model",
+              "value": "openai/gpt-oss-20b"
+            },
+            {
+              "name": "messages",
+              "value": "=[{\"role\": \"system\", \"content\": \"You are a data extraction expert. Extract company information from search results and return ONLY a valid JSON object with the specified fields. Use null for missing data.\"}, {\"role\": \"user\", \"content\": \"Extract company information from the following search results for: {{ $json.companyName }}\\n\\nSearch Results:\\n{{ $json.searchText }}\\n\\nReturn ONLY a JSON object with these fields (use null for missing data):\\n{\\n  \\\"phone\\\": \\\"formatted phone number\\\",\\n  \\\"address_1\\\": \\\"street address\\\",\\n  \\\"address_2\\\": \\\"suite/unit number if applicable\\\",\\n  \\\"zipcode\\\": \\\"postal code\\\",\\n  \\\"website\\\": \\\"primary website URL\\\",\\n  \\\"description\\\": \\\"brief business description (2-3 sentences)\\\"\\n}\"}]"
+            },
+            {
+              "name": "temperature",
+              "value": "0.1"
+            },
+            {
+              "name": "max_tokens",
+              "value": "500"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000,
+          "retry": {
+            "enabled": true,
+            "maxTries": 3,
+            "waitBetween": 1000
+          }
+        }
+      },
+      "id": "e0f1a2b3-c4d5-6789-0123-456789012345",
+      "name": "Extract Data with LLM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        2220,
+        300
+      ],
+      "notes": "Uses LLM to extract structured company data from search results"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse and validate LLM response\nconst llmResponse = $input.first().json;\nconst companyId = $('Process Search Results').first().json.companyId;\n\ntry {\n  // Extract JSON from LLM response\n  const content = llmResponse.choices[0].message.content;\n  let extractedData;\n  \n  // Try to parse JSON from response\n  try {\n    extractedData = JSON.parse(content);\n  } catch (e) {\n    // Try to extract JSON from markdown code blocks\n    const jsonMatch = content.match(/```json\\s*([\\s\\S]*?)\\s*```/) || content.match(/```\\s*([\\s\\S]*?)\\s*```/);\n    if (jsonMatch) {\n      extractedData = JSON.parse(jsonMatch[1]);\n    } else {\n      throw new Error('Could not parse JSON from LLM response');\n    }\n  }\n  \n  // Validate and clean data\n  const cleanedData = {\n    phone: extractedData.phone && extractedData.phone !== 'null' ? extractedData.phone.replace(/[^0-9+\\-\\(\\)\\s]/g, '') : null,\n    address_1: extractedData.address_1 && extractedData.address_1 !== 'null' ? extractedData.address_1.trim() : null,\n    address_2: extractedData.address_2 && extractedData.address_2 !== 'null' ? extractedData.address_2.trim() : null,\n    zipcode: extractedData.zipcode && extractedData.zipcode !== 'null' ? extractedData.zipcode.replace(/[^0-9\\-]/g, '') : null,\n    website: extractedData.website && extractedData.website !== 'null' ? extractedData.website.replace(/^(?!https?:\\/\\/)/, 'https://') : null,\n    description: extractedData.description && extractedData.description !== 'null' ? extractedData.description.trim() : null\n  };\n  \n  return {\n    companyId: companyId,\n    extractedData: cleanedData,\n    success: true,\n    error: null\n  };\n  \n} catch (error) {\n  return {\n    companyId: companyId,\n    extractedData: null,\n    success: false,\n    error: error.message\n  };\n}"
+      },
+      "id": "f1a2b3c4-d5e6-7890-1234-567890123456",
+      "name": "Parse and Validate Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2440,
+        300
+      ],
+      "notes": "Parses LLM response, validates data format, and cleans extracted information"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "a1b2c3d4-e5f6-7890-1234-567890abcdef",
+              "leftValue": "={{$json.success}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equal"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "a2b3c4d5-e6f7-8901-2345-678901234567",
+      "name": "Check Extraction Success",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        2660,
+        300
+      ],
+      "notes": "Routes flow based on successful data extraction"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prepare update payload for NocoDB\nconst extractedData = $input.first().json.extractedData;\nconst companyId = $input.first().json.companyId;\n\n// Only include fields that have values (not null/empty)\nconst updateFields = {};\n\nif (extractedData.phone) updateFields.Phone = extractedData.phone;\nif (extractedData.address_1) updateFields['Address 1'] = extractedData.address_1;\nif (extractedData.address_2) updateFields['Address 2'] = extractedData.address_2;\nif (extractedData.zipcode) updateFields.Zipcode = extractedData.zipcode;\nif (extractedData.website) updateFields.Website = extractedData.website;\nif (extractedData.description) updateFields.Description = extractedData.description;\n\nreturn {\n  companyId: companyId,\n  updateFields: updateFields,\n  hasUpdates: Object.keys(updateFields).length > 0\n};"
+      },
+      "id": "b3c4d5e6-f7a8-9012-3456-789012345678",
+      "name": "Prepare Update Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2880,
+        200
+      ],
+      "notes": "Prepares update payload with only non-empty fields for database update"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "c1d2e3f4-a5b6-7890-1234-567890123456",
+              "leftValue": "={{$json.hasUpdates}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equal"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "c4d5e6f7-a8b9-0123-4567-890123456789",
+      "name": "Check Has Updates",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        3100,
+        200
+      ],
+      "notes": "Only proceeds with update if there's data to update"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{$env.NOCODB_BASE_URL}}/api/v1/db/data/v1/{{$env.NOCODB_BASE_ID}}/{{$env.NOCODB_TABLE_ID}}/{{$json.companyId}}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "nocoDbApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "data",
+              "value": "={{JSON.stringify($json.updateFields)}}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000,
+          "retry": {
+            "enabled": true,
+            "maxTries": 2,
+            "waitBetween": 1000
+          }
+        }
+      },
+      "id": "d5e6f7a8-b9c0-1234-5678-901234567890",
+      "name": "Update NocoDB Record",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        3320,
+        200
+      ],
+      "notes": "Updates NocoDB record with enriched company data"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e1f2a3b4-c5d6-7890-1234-567890123456",
+              "name": "status",
+              "value": "success",
+              "type": "string"
+            },
+            {
+              "id": "f2a3b4c5-d6e7-8901-2345-678901234567",
+              "name": "companyId",
+              "value": "={{$('Prepare Update Data').first().json.companyId}}",
+              "type": "string"
+            },
+            {
+              "id": "a3b4c5d6-e7f8-9012-3456-789012345678",
+              "name": "updatedFields",
+              "value": "={{Object.keys($('Prepare Update Data').first().json.updateFields)}}",
+              "type": "array"
+            },
+            {
+              "id": "b4c5d6e7-f8a9-0123-4567-890123456789",
+              "name": "timestamp",
+              "value": "={{new Date().toISOString()}}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e6f7a8b9-c0d1-2345-6789-012345678901",
+      "name": "Log Success",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.3,
+      "position": [
+        3540,
+        200
+      ],
+      "notes": "Logs successful company record update with details"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f1a2b3c4-d5e6-7890-1234-567890123456",
+              "name": "status",
+              "value": "no_updates",
+              "type": "string"
+            },
+            {
+              "id": "a2b3c4d5-e6f7-8901-2345-678901234567",
+              "name": "companyId",
+              "value": "={{$('Prepare Update Data').first().json.companyId}}",
+              "type": "string"
+            },
+            {
+              "id": "b3c4d5e6-f7a8-9012-3456-789012345678",
+              "name": "reason",
+              "value": "No new data extracted from search results",
+              "type": "string"
+            },
+            {
+              "id": "c4d5e6f7-a8b9-0123-4567-890123456789",
+              "name": "timestamp",
+              "value": "={{new Date().toISOString()}}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "f7a8b9c0-d1e2-3456-7890-123456789012",
+      "name": "Log No Updates",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.3,
+      "position": [
+        3100,
+        350
+      ],
+      "notes": "Logs when no updates were needed for the company record"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1b2c3d4-e5f6-7890-1234-567890abcdef",
+              "name": "status",
+              "value": "extraction_failed",
+              "type": "string"
+            },
+            {
+              "id": "b2c3d4e5-f6a7-8901-2345-678901234567",
+              "name": "companyId",
+              "value": "={{$('Parse and Validate Data').first().json.companyId}}",
+              "type": "string"
+            },
+            {
+              "id": "c3d4e5f6-a7b8-9012-3456-789012345678",
+              "name": "error",
+              "value": "={{$('Parse and Validate Data').first().json.error}}",
+              "type": "string"
+            },
+            {
+              "id": "d4e5f6a7-b8c9-0123-4567-890123456789",
+              "name": "timestamp",
+              "value": "={{new Date().toISOString()}}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a8b9c0d1-e2f3-4567-8901-234567890123",
+      "name": "Log Extraction Error",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.3,
+      "position": [
+        2660,
+        450
+      ],
+      "notes": "Logs errors that occurred during data extraction process"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e1f2a3b4-c5d6-7890-1234-567890123456",
+              "name": "status",
+              "value": "no_records",
+              "type": "string"
+            },
+            {
+              "id": "f2a3b4c5-d6e7-8901-2345-678901234567",
+              "name": "message",
+              "value": "No incomplete company records found to process",
+              "type": "string"
+            },
+            {
+              "id": "a3b4c5d6-e7f8-9012-3456-789012345678",
+              "name": "timestamp",
+              "value": "={{new Date().toISOString()}}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b9c0d1e2-f3a4-5678-9012-345678901234",
+      "name": "Log No Records",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.3,
+      "position": [
+        680,
+        450
+      ],
+      "notes": "Logs when no incomplete records are found to process"
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Fetch Incomplete Records",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Incomplete Records": {
+      "main": [
+        [
+          {
+            "node": "Check If Records Exist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check If Records Exist": {
+      "main": [
+        [
+          {
+            "node": "Set Company Data",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log No Records",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Company Data": {
+      "main": [
+        [
+          {
+            "node": "Split Into Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Into Batches": {
+      "main": [
+        [
+          {
+            "node": "Build Search Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Search Query": {
+      "main": [
+        [
+          {
+            "node": "Search SearXNG",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search SearXNG": {
+      "main": [
+        [
+          {
+            "node": "Rate Limit Delay",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rate Limit Delay": {
+      "main": [
+        [
+          {
+            "node": "Process Search Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Search Results": {
+      "main": [
+        [
+          {
+            "node": "Extract Data with LLM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Data with LLM": {
+      "main": [
+        [
+          {
+            "node": "Parse and Validate Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse and Validate Data": {
+      "main": [
+        [
+          {
+            "node": "Check Extraction Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Extraction Success": {
+      "main": [
+        [
+          {
+            "node": "Prepare Update Data",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Extraction Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Update Data": {
+      "main": [
+        [
+          {
+            "node": "Check Has Updates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Has Updates": {
+      "main": [
+        [
+          {
+            "node": "Update NocoDB Record",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log No Updates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update NocoDB Record": {
+      "main": [
+        [
+          {
+            "node": "Log Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 0,
+  "updatedAt": "2025-01-03T00:00:00.000Z",
+  "versionId": "1.0.0"
+}
